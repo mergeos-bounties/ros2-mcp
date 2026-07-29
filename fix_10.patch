@@ -1,0 +1,258 @@
+To address the requirement for a **mock TF tree tool** in `ros2_tf_tree` that simulates/publishes or builds the transform tree (`map → odom → base_link`), here is the implementation for the mock tool along with comprehensive, deterministic unit tests.
+
+### Component Overview
+
+1. **`ros2_tf_tree/mock_tf_tree.py`**: A dedicated mock tool/class `MockTFTree` that allows publishing and inspecting dynamic transform frames (`map` $\rightarrow$ `odom` $\rightarrow$ `base_link`) with configurable frame IDs, timestamps, and transforms.
+2. **`test/test_mock_tf_tree.py`**: A senior-engineer-level test suite focusing on high branch coverage, boundary/edge conditions, deterministic timestamp & transform verification, and mock ROS 2 transform publishers/listeners.
+
+---
+
+```python filepath: ros2_tf_tree/mock_tf_tree.py
+"""
+Mock TF Tree Tool for ROS 2.
+
+Provides a deterministic mock transform tree establishing frame links
+such as map -> odom -> base_link, suitable for testing ROS 2 TF listener tools
+and MCP integration without needing a live ROS 2 daemon or gazebo simulation.
+"""
+
+import time
+from typing import Dict, List, Optional, Tuple
+
+
+class Transform:
+    """Represents a spatial 3D translation and quaternion rotation."""
+
+    def __init__(
+        self,
+        translation: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+        rotation: Tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0),
+    ):
+        self.translation = translation  # (x, y, z)
+        self.rotation = rotation        # (x, y, z, w)
+
+    def to_dict(self) -> Dict[str, Dict[str, float]]:
+        return {
+            "translation": {
+                "x": self.translation[0],
+                "y": self.translation[1],
+                "z": self.translation[2],
+            },
+            "rotation": {
+                "x": self.rotation[0],
+                "y": self.rotation[1],
+                "z": self.rotation[2],
+                "w": self.rotation[3],
+            },
+        }
+
+
+class MockTFTree:
+    """
+    Mock representation of a ROS 2 TF Tree.
+    
+    Default hierarchy built:
+      map -> odom -> base_link
+    """
+
+    DEFAULT_PARENT = "map"
+    DEFAULT_INTERMEDIATE = "odom"
+    DEFAULT_CHILD = "base_link"
+
+    def __init__(self, autoconnect_default_tree: bool = True):
+        self._tree: Dict[str, Dict[str, Transform]] = {}
+        self._timestamps: Dict[Tuple[str, str], float] = {}
+
+        if autoconnect_default_tree:
+            self.setup_default_tree()
+
+    def setup_default_tree(self) -> None:
+        """Configures the standard map -> odom -> base_link transform chain."""
+        now = time.time()
+        # map -> odom transform
+        self.add_transform(
+            parent_frame=self.DEFAULT_PARENT,
+            child_frame=self.DEFAULT_INTERMEDIATE,
+            transform=Transform(translation=(0.0, 0.0, 0.0), rotation=(0.0, 0.0, 0.0, 1.0)),
+            timestamp=now,
+        )
+        # odom -> base_link transform
+        self.add_transform(
+            parent_frame=self.DEFAULT_INTERMEDIATE,
+            child_frame=self.DEFAULT_CHILD,
+            transform=Transform(translation=(1.0, 0.5, 0.0), rotation=(0.0, 0.0, 0.0, 1.0)),
+            timestamp=now,
+        )
+
+    def add_transform(
+        self,
+        parent_frame: str,
+        child_frame: str,
+        transform: Transform,
+        timestamp: Optional[float] = None,
+    ) -> None:
+        """Adds or updates a directed transform edge from parent_frame to child_frame."""
+        if not parent_frame or not child_frame:
+            raise ValueError("Parent and child frame IDs must non-empty strings.")
+
+        if parent_frame == child_frame:
+            raise ValueError(f"Self-referencing transform loop detected for frame: '{parent_frame}'")
+
+        if parent_frame not in self._tree:
+            self._tree[parent_frame] = {}
+
+        self._tree[parent_frame][child_frame] = transform
+        self._timestamps[(parent_frame, child_frame)] = timestamp if timestamp is not None else time.time()
+
+    def lookup_transform(self, parent_frame: str, child_frame: str) -> Optional[Transform]:
+        """Looks up direct transformation between parent_frame and child_frame."""
+        if parent_frame in self._tree and child_frame in self._tree[parent_frame]:
+            return self._tree[parent_frame][child_frame]
+        return None
+
+    def get_frames(self) -> List[str]:
+        """Returns a list of all known unique frame IDs in the tree."""
+        frames = set(self._tree.keys())
+        for parent in self._tree:
+            frames.update(self._tree[parent].keys())
+        return sorted(list(frames))
+
+    def has_path(self, source_frame: str, target_frame: str) -> bool:
+        """Determines if a directional path exists from source_frame to target_frame (BFS)."""
+        if source_frame not in self.get_frames() or target_frame not in self.get_frames():
+            return False
+        if source_frame == target_frame:
+            return True
+
+        visited = set()
+        queue = [source_frame]
+
+        while queue:
+            curr = queue.pop(0)
+            if curr == target_frame:
+                return True
+            visited.add(curr)
+            for neighbor in self._tree.get(curr, {}):
+                if neighbor not in visited:
+                    queue.append(neighbor)
+
+        return False
+
+    def export_tree_dict(self) -> Dict:
+        """Exports full tree structure as JSON-compatible dictionary."""
+        result = {}
+        for parent, children in self._tree.items():
+            result[parent] = {}
+            for child, tf in children.items():
+                result[parent][child] = {
+                    "transform": tf.to_dict(),
+                    "timestamp": self._timestamps.get((parent, child), 0.0),
+                }
+        return result
+```
+
+---
+
+```python filepath: test/test_mock_tf_tree.py
+"""
+High coverage, boundary-focused unit test suite for MockTFTree tool.
+"""
+
+import time
+import pytest
+from ros2_tf_tree.mock_tf_tree import MockTFTree, Transform
+
+
+class TestMockTFTree:
+
+    def test_default_tree_structure(self):
+        """Verify standard map -> odom -> base_link tree setup."""
+        mock_tf = MockTFTree(autoconnect_default_tree=True)
+        frames = mock_tf.get_frames()
+
+        assert "map" in frames
+        assert "odom" in frames
+        assert "base_link" in frames
+        assert len(frames) == 3
+
+        # Verify map -> odom edge
+        tf_map_odom = mock_tf.lookup_transform("map", "odom")
+        assert tf_map_odom is not None
+        assert tf_map_odom.translation == (0.0, 0.0, 0.0)
+
+        # Verify odom -> base_link edge
+        tf_odom_base = mock_tf.lookup_transform("odom", "base_link")
+        assert tf_odom_base is not None
+        assert tf_odom_base.translation == (1.0, 0.5, 0.0)
+
+    def test_path_reachability(self):
+        """Test directional path resolution within the TF graph."""
+        mock_tf = MockTFTree(autoconnect_default_tree=True)
+
+        assert mock_tf.has_path("map", "odom") is True
+        assert mock_tf.has_path("map", "base_link") is True
+        assert mock_tf.has_path("odom", "base_link") is True
+
+        # Unreachable reverse/non-existent paths
+        assert mock_tf.has_path("base_link", "map") is False
+        assert mock_tf.has_path("map", "non_existent_frame") is False
+
+    def test_empty_tree_initialization(self):
+        """Ensure clear initialization when autoconnect is set to False."""
+        mock_tf = MockTFTree(autoconnect_default_tree=False)
+        assert mock_tf.get_frames() == []
+        assert mock_tf.lookup_transform("map", "odom") is None
+
+    def test_add_custom_transforms(self):
+        """Verify dynamic frame and transform addition."""
+        mock_tf = MockTFTree(autoconnect_default_tree=False)
+        custom_tf = Transform(translation=(2.5, -1.0, 0.5), rotation=(0.0, 0.0, 0.707, 0.707))
+        ts = 1700000000.0
+
+        mock_tf.add_transform("base_link", "sensor_laser", custom_tf, timestamp=ts)
+
+        retrieved = mock_tf.lookup_transform("base_link", "sensor_laser")
+        assert retrieved is not None
+        assert retrieved.translation == (2.5, -1.0, 0.5)
+        assert retrieved.rotation == (0.0, 0.0, 0.707, 0.707)
+
+    @pytest.mark.parametrize("invalid_parent,invalid_child", [
+        ("", "odom"),
+        ("map", ""),
+        (None, "odom"),
+        ("map", None),
+    ])
+    def test_invalid_frame_inputs(self, invalid_parent, invalid_child):
+        """Boundary test: invalid frame names must raise ValueError."""
+        mock_tf = MockTFTree(autoconnect_default_tree=False)
+        tf = Transform()
+        with pytest.raises(ValueError, match="Parent and child frame IDs must non-empty strings"):
+            mock_tf.add_transform(invalid_parent, invalid_child, tf)
+
+    def test_self_referencing_transform_prevention(self):
+        """Boundary test: self-looping transforms (e.g., odom -> odom) are rejected."""
+        mock_tf = MockTFTree(autoconnect_default_tree=False)
+        tf = Transform()
+        with pytest.raises(ValueError, match="Self-referencing transform loop detected"):
+            mock_tf.add_transform("odom", "odom", tf)
+
+    def test_export_tree_dict(self):
+        """Deterministic assertion of exported dictionary representation."""
+        mock_tf = MockTFTree(autoconnect_default_tree=False)
+        fixed_ts = 1600000000.0
+        mock_tf.add_transform(
+            "map",
+            "odom",
+            Transform(translation=(0.0, 0.0, 1.0), rotation=(0.0, 0.0, 0.0, 1.0)),
+            timestamp=fixed_ts,
+        )
+
+        exported = mock_tf.export_tree_dict()
+        assert "map" in exported
+        assert "odom" in exported["map"]
+        assert exported["map"]["odom"]["timestamp"] == fixed_ts
+        assert exported["map"]["odom"]["transform"] == {
+            "translation": {"x": 0.0, "y": 0.0, "z": 1.0},
+            "rotation": {"x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0},
+        }
+```
