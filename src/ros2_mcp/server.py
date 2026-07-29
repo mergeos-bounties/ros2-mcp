@@ -271,6 +271,181 @@ def ros2_tf_summary() -> str:
     return _j(get_backend().tf_summary())
 
 
+# ---------------------------------------------------------------------------
+# Enhanced TF tree tools (uses shared MockTFTree singleton)
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def ros2_tf_get_frames() -> str:
+    """List all known TF frame IDs in the shared mock TF tree."""
+    from ros2_mcp.tf_tree.tf_tools import tf_get_frames
+    return tf_get_frames()
+
+
+@mcp.tool()
+def ros2_tf_lookup_transform(parent_frame: str, child_frame: str) -> str:
+    """Look up the direct transform between two frames in the shared TF tree.
+
+    Args:
+        parent_frame: Source frame ID (e.g. 'map').
+        child_frame: Target frame ID (e.g. 'odom').
+    """
+    from ros2_mcp.tf_tree.tf_tools import tf_lookup_transform
+    return tf_lookup_transform(parent_frame, child_frame)
+
+
+@mcp.tool()
+def ros2_tf_check_path(source_frame: str, target_frame: str) -> str:
+    """Check if a directed path exists between two frames.
+
+    Args:
+        source_frame: Starting frame ID.
+        target_frame: Destination frame ID.
+    """
+    from ros2_mcp.tf_tree.tf_tools import tf_check_path
+    return tf_check_path(source_frame, target_frame)
+
+
+@mcp.tool()
+def ros2_tf_resolve_chain(source_frame: str, target_frame: str) -> str:
+    """Compute the full transform chain (ordered edge list) from source to target.
+
+    Args:
+        source_frame: Starting frame ID.
+        target_frame: Destination frame ID.
+    """
+    from ros2_mcp.tf_tree.tf_tools import tf_resolve_chain
+    return tf_resolve_chain(source_frame, target_frame)
+
+
+@mcp.tool()
+def ros2_tf_compose_chain(source_frame: str, target_frame: str) -> str:
+    """Compute the composed (multiplied) transform from source to target.
+
+    Args:
+        source_frame: Starting frame ID.
+        target_frame: Destination frame ID.
+    """
+    from ros2_mcp.tf_tree.tf_tools import tf_compose_chain
+    return tf_compose_chain(source_frame, target_frame)
+
+
+@mcp.tool()
+def ros2_tf_add_frame(
+    parent_frame: str,
+    child_frame: str,
+    x: float = 0.0,
+    y: float = 0.0,
+    z: float = 0.0,
+    qx: float = 0.0,
+    qy: float = 0.0,
+    qz: float = 0.0,
+    qw: float = 1.0,
+) -> str:
+    """Add a new frame (transform edge) to the shared TF tree.
+
+    Creates a directed edge parent_frame → child_frame with the given
+    translation (x, y, z) and quaternion rotation (qx, qy, qz, qw).
+
+    Args:
+        parent_frame: Parent frame ID (must exist or be a new root).
+        child_frame: New child frame ID.
+        x, y, z: Translation in metres.
+        qx, qy, qz, qw: Quaternion rotation (default: identity).
+    """
+    from ros2_mcp.tf_tree.tf_tools import tf_add_frame
+    return tf_add_frame(parent_frame, child_frame, x, y, z, qx, qy, qz, qw)
+
+
+@mcp.tool()
+def ros2_tf_remove_frame(parent_frame: str, child_frame: str) -> str:
+    """Remove a transform edge from the shared TF tree.
+
+    Args:
+        parent_frame: Parent frame ID.
+        child_frame: Child frame ID.
+    """
+    from ros2_mcp.tf_tree.tf_tools import tf_remove_frame
+    return tf_remove_frame(parent_frame, child_frame)
+
+
+@mcp.tool()
+def ros2_tf_update_frame(
+    parent_frame: str,
+    child_frame: str,
+    x: float | None = None,
+    y: float | None = None,
+    z: float | None = None,
+    qx: float | None = None,
+    qy: float | None = None,
+    qz: float | None = None,
+    qw: float | None = None,
+) -> str:
+    """Update an existing transform's translation and/or rotation.
+
+    Only provided parameters are updated; others stay unchanged.
+
+    Args:
+        parent_frame: Parent frame ID.
+        child_frame: Child frame ID.
+        x, y, z: New translation components (optional).
+        qx, qy, qz, qw: New rotation components (optional).
+    """
+    from ros2_mcp.tf_tree.tf_tools import tf_update_frame
+    return tf_update_frame(parent_frame, child_frame, x, y, z, qx, qy, qz, qw)
+
+
+@mcp.tool()
+def ros2_tf_visualize() -> str:
+    """Return an ASCII art visualization of the full TF tree."""
+    from ros2_mcp.tf_tree.tf_tools import tf_visualize
+    return tf_visualize()
+
+
+@mcp.tool()
+def ros2_tf_export(format: str = "json") -> str:
+    """Export the full TF tree as JSON or YAML.
+
+    Args:
+        format: 'json' or 'yaml' (default: 'json').
+    """
+    from ros2_mcp.tf_tree.tf_tools import tf_export
+    return tf_export(format)
+
+
+@mcp.tool()
+def ros2_tf_extend_robot() -> str:
+    """Extend the default TF tree with common robot sensor frames.
+
+    Adds: laser_link, imu_link, camera_link (under base_link)
+    and wheel_odom (under odom).
+    """
+    from ros2_mcp.tf_tree.tf_tools import tf_extend_robot
+    return tf_extend_robot()
+
+
+@mcp.tool()
+def ros2_tf_reset() -> str:
+    """Reset the shared TF tree to the default (map → odom → base_link)."""
+    from ros2_mcp.tf_tree.tf_tools import tf_reset
+    return tf_reset()
+
+
+@mcp.tool()
+def ros2_tf_stats() -> str:
+    """Return detailed statistics about the shared TF tree."""
+    from ros2_mcp.tf_tree.tf_tools import tf_stats
+    return tf_stats()
+
+
+@mcp.tool()
+def ros2_tf_validate() -> str:
+    """Run integrity checks on the shared TF tree and report issues."""
+    from ros2_mcp.tf_tree.tf_tools import tf_validate
+    return tf_validate()
+
+
 @mcp.tool()
 def ros2_bag_info(path: str | None = None) -> str:
     """Return rosbag metadata.
