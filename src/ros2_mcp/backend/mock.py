@@ -192,8 +192,8 @@ class MockBackend:
             self._buf[topic] = self._buf[topic][-50:]
 
     def doctor(self) -> dict[str, Any]:
-        actions = getattr(self, "_actions", None)
-        n_actions = len(actions) if actions is not None else 0
+        actions = self.list_actions()
+        n_actions = len(actions)
         return {
             "ok": True,
             "mode": "mock",
