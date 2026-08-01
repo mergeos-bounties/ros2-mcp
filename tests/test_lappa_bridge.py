@@ -12,7 +12,12 @@ from typer.testing import CliRunner
 
 from ros2_mcp import lappa_bridge
 from ros2_mcp.cli import app
-from ros2_mcp.server import ros2_lappa_cmd_vel, ros2_lappa_pose
+from ros2_mcp.server import (
+    ros2_lappa_cmd_vel,
+    ros2_lappa_pose,
+    ros2_lappa_sim_cmd,
+    ros2_lappa_sim_start,
+)
 
 
 class _Response:
@@ -93,3 +98,168 @@ def test_cli_call_exposes_lappa_cmd_vel_mock_fallback(monkeypatch: pytest.Monkey
     assert result.exit_code == 0, result.output
     assert "mock" in result.output
     assert "cmd_vel" in result.output
+
+
+# --- ros2_lappa_sim_start tests ---
+
+
+def test_lappa_sim_start_falls_back_to_mock_when_server_is_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(_request: Request, timeout: float = 0.0) -> None:
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(lappa_bridge, "urlopen", down)
+
+    result = lappa_bridge.lappa_sim_start(
+        demo_name="turtlebot3_world",
+        base_url="http://127.0.0.1:8840",
+    )
+
+    assert result["ok"] is True
+    assert result["source"] == "mock"
+    assert result["lappa_available"] is False
+    assert result["demo"] == "turtlebot3_world"
+
+
+def test_lappa_sim_start_posts_to_lappa_when_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_urlopen(request: Request, timeout: float = 0.0) -> _Response:
+        seen["url"] = request.full_url
+        seen["method"] = request.get_method()
+        seen["body"] = json.loads((request.data or b"{}").decode())
+        return _Response({"ok": True, "sim_id": "abc-123", "status": "running"})
+
+    monkeypatch.setattr(lappa_bridge, "urlopen", fake_urlopen)
+
+    result = lappa_bridge.lappa_sim_start(
+        demo_name="empty",
+        base_url="http://127.0.0.1:8840",
+    )
+
+    assert result["ok"] is True
+    assert result["source"] == "lappa_http"
+    assert seen["url"] == "http://127.0.0.1:8840/api/sim/start"
+    assert seen["method"] == "POST"
+    assert seen["body"] == {"demo": "empty"}
+
+
+def test_server_exposes_sim_start_with_mock_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(_request: Request, timeout: float = 0.0) -> None:
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(lappa_bridge, "urlopen", down)
+
+    result = json.loads(ros2_lappa_sim_start("default", "http://127.0.0.1:8840"))
+
+    assert result["source"] == "mock"
+    assert result["demo"] == "default"
+
+
+def test_cli_call_exposes_sim_start_mock_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(_request: Request, timeout: float = 0.0) -> None:
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(lappa_bridge, "urlopen", down)
+
+    result = CliRunner().invoke(
+        app,
+        ["call", "lappa_sim_start", "demo_name=turtlebot3_world", "base_url=http://127.0.0.1:8840"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "mock" in result.output
+    assert "turtlebot3_world" in result.output
+
+
+# --- ros2_lappa_sim_cmd tests ---
+
+
+def test_lappa_sim_cmd_falls_back_to_mock_when_server_is_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(_request: Request, timeout: float = 0.0) -> None:
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(lappa_bridge, "urlopen", down)
+
+    result = lappa_bridge.lappa_sim_cmd(
+        command="reset",
+        payload={"all": True},
+        base_url="http://127.0.0.1:8840",
+    )
+
+    assert result["ok"] is True
+    assert result["source"] == "mock"
+    assert result["lappa_available"] is False
+    assert result["command"] == "reset"
+    assert result["payload"] == {"all": True}
+
+
+def test_lappa_sim_cmd_posts_to_lappa_when_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_urlopen(request: Request, timeout: float = 0.0) -> _Response:
+        seen["url"] = request.full_url
+        seen["method"] = request.get_method()
+        seen["body"] = json.loads((request.data or b"{}").decode())
+        return _Response({"ok": True, "result": "spawned", "turtle": "turtle2"})
+
+    monkeypatch.setattr(lappa_bridge, "urlopen", fake_urlopen)
+
+    result = lappa_bridge.lappa_sim_cmd(
+        command="spawn",
+        payload={"name": "turtle2", "x": 5.0, "y": 3.0},
+        base_url="http://127.0.0.1:8840",
+    )
+
+    assert result["ok"] is True
+    assert result["source"] == "lappa_http"
+    assert seen["url"] == "http://127.0.0.1:8840/api/sim/cmd"
+    assert seen["method"] == "POST"
+    assert seen["body"] == {"command": "spawn", "payload": {"name": "turtle2", "x": 5.0, "y": 3.0}}
+
+
+def test_lappa_sim_cmd_without_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_urlopen(request: Request, timeout: float = 0.0) -> _Response:
+        seen["url"] = request.full_url
+        seen["method"] = request.get_method()
+        seen["body"] = json.loads((request.data or b"{}").decode())
+        return _Response({"ok": True})
+
+    monkeypatch.setattr(lappa_bridge, "urlopen", fake_urlopen)
+
+    result = lappa_bridge.lappa_sim_cmd(command="reset", base_url="http://127.0.0.1:8840")
+
+    assert result["ok"] is True
+    assert result["source"] == "lappa_http"
+    assert seen["body"] == {"command": "reset"}
+
+
+def test_server_exposes_sim_cmd_with_mock_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(_request: Request, timeout: float = 0.0) -> None:
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(lappa_bridge, "urlopen", down)
+
+    result = json.loads(
+        ros2_lappa_sim_cmd("reset", '{"all": true}', "http://127.0.0.1:8840")
+    )
+
+    assert result["source"] == "mock"
+    assert result["command"] == "reset"
+
+
+def test_cli_call_exposes_sim_cmd_mock_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(_request: Request, timeout: float = 0.0) -> None:
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(lappa_bridge, "urlopen", down)
+
+    result = CliRunner().invoke(
+        app,
+        ["call", "lappa_sim_cmd", "command=reset", "base_url=http://127.0.0.1:8840"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "mock" in result.output
+    assert "reset" in result.output

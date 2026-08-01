@@ -16,6 +16,7 @@ from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 
 DEFAULT_LAPPA_BASE_URL = "http://127.0.0.1:8765"
+DEFAULT_LAPPA_IDE_URL = "http://127.0.0.1:8840"
 DEFAULT_TIMEOUT_SECONDS = 2.0
 
 
@@ -126,5 +127,96 @@ def lappa_cmd_vel(linear_x: float = 0.0, angular_z: float = 0.0, base_url: str |
         "base_url": url,
         "cmd_vel": cmd_vel,
         "pose": _normalize_pose(raw),
+        "raw": raw,
+    }
+
+
+def _configured_ide_url(base_url: str | None = None) -> str:
+    """Return sanitized Lappa IDE base URL from arg, env, or default."""
+    raw = (base_url or os.environ.get("ROS2_MCP_LAPPA_IDE_URL") or DEFAULT_LAPPA_IDE_URL).strip()
+    return raw.rstrip("/")
+
+
+def lappa_sim_start(
+    demo_name: str = "default",
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    """Start a Lappa simulation demo via the IDE HTTP bridge (POST /api/sim/start).
+
+    Falls back to mock-safe output when Lappa IDE is not reachable.
+
+    Args:
+        demo_name: Name of the demo/simulation to start (e.g. 'turtlebot3_world',
+            'default', 'empty').
+        base_url: Optional Lappa IDE server base URL. Defaults to
+            ROS2_MCP_LAPPA_IDE_URL or http://127.0.0.1:8840.
+    """
+    url = _configured_ide_url(base_url)
+    payload: dict[str, Any] = {"demo": demo_name}
+    try:
+        raw = _request_json("POST", url, "/api/sim/start", payload)
+    except (HTTPError, URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+        return {
+            "ok": True,
+            "source": "mock",
+            "mode": "mock",
+            "lappa_available": False,
+            "base_url": url,
+            "demo": demo_name,
+            "reason": str(exc),
+            "hint": f"Start Lappa IDE with: lappa serve --port {url.split(':')[-1] if ':' in url else '8840'}",
+        }
+    return {
+        "ok": bool(raw.get("ok", True)),
+        "source": "lappa_http",
+        "mode": "lappa_http",
+        "lappa_available": True,
+        "base_url": url,
+        "demo": demo_name,
+        "raw": raw,
+    }
+
+
+def lappa_sim_cmd(
+    command: str,
+    payload: dict[str, Any] | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    """Send an arbitrary command to the Lappa IDE HTTP bridge (POST /api/sim/cmd).
+
+    Falls back to mock-safe output when Lappa IDE is not reachable.
+
+    Args:
+        command: Command name to execute (e.g. 'reset', 'spawn', 'set_param').
+        payload: Optional JSON payload for the command.
+        base_url: Optional Lappa IDE server base URL. Defaults to
+            ROS2_MCP_LAPPA_IDE_URL or http://127.0.0.1:8840.
+    """
+    url = _configured_ide_url(base_url)
+    body: dict[str, Any] = {"command": command}
+    if payload:
+        body["payload"] = payload
+    try:
+        raw = _request_json("POST", url, "/api/sim/cmd", body)
+    except (HTTPError, URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+        return {
+            "ok": True,
+            "source": "mock",
+            "mode": "mock",
+            "lappa_available": False,
+            "base_url": url,
+            "command": command,
+            "payload": payload,
+            "reason": str(exc),
+            "hint": f"Start Lappa IDE with: lappa serve --port {url.split(':')[-1] if ':' in url else '8840'}",
+        }
+    return {
+        "ok": bool(raw.get("ok", True)),
+        "source": "lappa_http",
+        "mode": "lappa_http",
+        "lappa_available": True,
+        "base_url": url,
+        "command": command,
+        "payload": payload,
         "raw": raw,
     }

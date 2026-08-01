@@ -10,7 +10,7 @@ from mcp.server.fastmcp import FastMCP
 from ros2_mcp import __version__
 from ros2_mcp.backend import get_backend, switch_mode
 from ros2_mcp.config import get_mode
-from ros2_mcp.lappa_bridge import lappa_cmd_vel, lappa_pose
+from ros2_mcp.lappa_bridge import lappa_cmd_vel, lappa_pose, lappa_sim_cmd, lappa_sim_start
 from ros2_mcp.logging_config import configure_logging, get_logger, log_tool_call
 
 mcp = FastMCP(
@@ -171,6 +171,49 @@ def ros2_lappa_cmd_vel(
             or http://127.0.0.1:8765. When unavailable, returns mock-safe output.
     """
     return _j(lappa_cmd_vel(linear_x=linear_x, angular_z=angular_z, base_url=base_url))
+
+
+@mcp.tool()
+def ros2_lappa_sim_start(
+    demo_name: str = "default",
+    base_url: str | None = None,
+) -> str:
+    """Start a Lappa simulation demo via the IDE HTTP bridge (POST /api/sim/start).
+
+    Targets the Lappa IDE on localhost:8840 by default. Falls back to mock-safe
+    output when the IDE is not reachable, so it is safe for CI and offline use.
+
+    Args:
+        demo_name: Name of the demo/simulation to start (e.g. 'turtlebot3_world',
+            'default', 'empty').
+        base_url: Optional Lappa IDE server base URL. Defaults to
+            ROS2_MCP_LAPPA_IDE_URL or http://127.0.0.1:8840.
+    """
+    return _j(lappa_sim_start(demo_name=demo_name, base_url=base_url))
+
+
+@mcp.tool()
+def ros2_lappa_sim_cmd(
+    command: str,
+    payload_json: str = "{}",
+    base_url: str | None = None,
+) -> str:
+    """Send a command to the Lappa IDE HTTP bridge (POST /api/sim/cmd).
+
+    Targets the Lappa IDE on localhost:8840 by default. Falls back to mock-safe
+    output when the IDE is not reachable.
+
+    Args:
+        command: Command name (e.g. 'reset', 'spawn', 'set_param').
+        payload_json: JSON payload for the command (default empty object).
+        base_url: Optional Lappa IDE server base URL. Defaults to
+            ROS2_MCP_LAPPA_IDE_URL or http://127.0.0.1:8840.
+    """
+    try:
+        payload: dict[str, Any] | None = json.loads(payload_json) if payload_json.strip() else None
+    except json.JSONDecodeError as e:
+        return _j({"ok": False, "error": f"invalid JSON: {e}"})
+    return _j(lappa_sim_cmd(command=command, payload=payload, base_url=base_url))
 
 
 @mcp.tool()
