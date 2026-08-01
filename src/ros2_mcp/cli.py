@@ -240,6 +240,17 @@ def call_cmd(
             str(kv.get("name", "background_r")),
             kv.get("value", 100),
         ),
+        "ros2_add_tf_frame": lambda: b.add_tf_frame(
+            str(kv.get("parent", "base_link")),
+            str(kv.get("child", "camera_link")),
+            kv.get("xyz") if isinstance(kv.get("xyz"), list) else [0.0, 0.0, 0.0],
+            kv.get("rpy") if isinstance(kv.get("rpy"), list) else [0.0, 0.0, 0.0],
+        ),
+        "ros2_remove_tf_frame": lambda: b.remove_tf_frame(str(kv.get("child", "laser_link"))),
+        "ros2_reset_tf_frames": b.reset_tf_frames,
+        "ros2_set_tf_frames": lambda: b.set_tf_frames(
+            kv.get("frames") if isinstance(kv.get("frames"), list) else [],
+        ),
     }
     if name not in dispatch:
         raise typer.BadParameter(f"unknown tool {name}")

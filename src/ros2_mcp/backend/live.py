@@ -264,6 +264,44 @@ class LiveBackend:
             "hint": "use ros2_tf_tree for best-effort live TF output",
         }
 
+    def add_tf_frame(
+        self,
+        parent: str,
+        child: str,
+        xyz: list[float] | None = None,
+        rpy: list[float] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "mode": "live",
+            "error": "TF frame manipulation is only available in mock mode",
+            "hint": "switch to mock mode with ros2_mode('mock')",
+        }
+
+    def remove_tf_frame(self, child: str) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "mode": "live",
+            "error": "TF frame manipulation is only available in mock mode",
+            "hint": "switch to mock mode with ros2_mode('mock')",
+        }
+
+    def reset_tf_frames(self) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "mode": "live",
+            "error": "TF frame manipulation is only available in mock mode",
+            "hint": "switch to mock mode with ros2_mode('mock')",
+        }
+
+    def set_tf_frames(self, frames: list[dict[str, Any]]) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "mode": "live",
+            "error": "TF frame manipulation is only available in mock mode",
+            "hint": "switch to mock mode with ros2_mode('mock')",
+        }
+
     def bag_info(self, path: str | None = None) -> dict[str, Any]:
         if not path:
             return {"ok": False, "mode": "live", "error": "path is required for live ros2 bag info"}

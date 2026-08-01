@@ -266,6 +266,62 @@ def ros2_tf_tree() -> str:
 
 
 @mcp.tool()
+def ros2_tf_add_frame(
+    parent: str,
+    child: str,
+    xyz_json: str = "[0, 0, 0]",
+    rpy_json: str = "[0, 0, 0]",
+) -> str:
+    """Add a frame to the mock TF tree.
+
+    Args:
+        parent: Parent frame name e.g. 'base_link'
+        child: Child frame name e.g. 'camera_link'
+        xyz_json: JSON array [x, y, z] translation
+        rpy_json: JSON array [roll, pitch, yaw] rotation
+    """
+    try:
+        xyz = json.loads(xyz_json)
+        rpy = json.loads(rpy_json)
+    except json.JSONDecodeError as e:
+        return _j({"ok": False, "error": f"invalid JSON: {e}"})
+    return _j(get_backend().add_tf_frame(parent, child, xyz, rpy))
+
+
+@mcp.tool()
+def ros2_tf_remove_frame(child: str) -> str:
+    """Remove a frame (and descendants) from the mock TF tree.
+
+    Args:
+        child: Child frame name to remove, e.g. 'laser_link'
+    """
+    return _j(get_backend().remove_tf_frame(child))
+
+
+@mcp.tool()
+def ros2_tf_reset_frames() -> str:
+    """Reset the mock TF tree to default (map→odom→base_link→sensors)."""
+    return _j(get_backend().reset_tf_frames())
+
+
+@mcp.tool()
+def ros2_tf_set_frames(frames_json: str) -> str:
+    """Replace all TF frames with a custom list (mock mode).
+
+    Args:
+        frames_json: JSON array of frame objects, e.g.
+            '[{"parent":"map","child":"odom"},{"parent":"odom","child":"base_link"}]'
+    """
+    try:
+        frames = json.loads(frames_json)
+    except json.JSONDecodeError as e:
+        return _j({"ok": False, "error": f"invalid JSON: {e}"})
+    if not isinstance(frames, list):
+        return _j({"ok": False, "error": "frames_json must be a JSON array"})
+    return _j(get_backend().set_tf_frames(frames))
+
+
+@mcp.tool()
 def ros2_tf_summary() -> str:
     """Summarize mock TF frame count, roots, leaves, and maximum depth."""
     return _j(get_backend().tf_summary())

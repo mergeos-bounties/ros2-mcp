@@ -112,6 +112,12 @@ class MockBackend:
         # message buffers: topic -> list of {stamp, data}
         self._buf: dict[str, list[dict[str, Any]]] = {t: [] for t in self._topics}
         self._pose = {"x": 5.5, "y": 5.5, "theta": 0.0, "linear_velocity": 0.0, "angular_velocity": 0.0}
+        self._tf_frames: list[dict[str, Any]] = [
+            {"parent": "map", "child": "odom", "xyz": [0.0, 0.0, 0.0], "rpy": [0, 0, 0]},
+            {"parent": "odom", "child": "base_link", "xyz": [0.0, 0.0, 0.0], "rpy": [0, 0, 0]},
+            {"parent": "base_link", "child": "laser_link", "xyz": [0.1, 0.0, 0.15], "rpy": [0, 0, 0]},
+            {"parent": "base_link", "child": "imu_link", "xyz": [0.0, 0.0, 0.05], "rpy": [0, 0, 0]},
+        ]
         self._push(
             "/turtle1/pose",
             {"x": self._pose["x"], "y": self._pose["y"], "theta": self._pose["theta"]},
@@ -175,6 +181,9 @@ class MockBackend:
                 "offset_y": oy,
             }
         self._buf = {t: [] for t in self._topics}
+        self._tf_frames: list[dict[str, Any]] = [
+            {"parent": "map", "child": "odom", "xyz": [0.0, 0.0, 0.0], "rpy": [0, 0, 0]},
+        ]
         for i in range(3):
             r = f"robot{i}"
             self._push(f"/{r}/odom", {"pose": {"x": 0.0, "y": 0.0, "theta": 0.0}, "twist": {"linear_x": 0.0, "angular_z": 0.0}})
@@ -439,23 +448,104 @@ class MockBackend:
         }
 
     def tf_tree(self) -> dict[str, Any]:
-        """Static TF tree for mock robot (map → odom → base_link → sensors)."""
+        """Return configurable TF tree (default: map → odom → base_link → sensors).
+
+        Use add_tf_frame() / remove_tf_frame() / set_tf_frames() to customise.
+        """
+        frames_out: list[dict[str, Any]] = []
+        for f in self._tf_frames:
+            xyz = list(f["xyz"])
+            rpy = list(f["rpy"])
+            # Update dynamic pose for odom→base_link transform
+            if f["parent"] == "odom" and f["child"] == "base_link":
+                xyz = [self._pose["x"] - 5.5, self._pose["y"] - 5.5, 0.0]
+                rpy = [0, 0, self._pose["theta"]]
+            frames_out.append({"parent": f["parent"], "child": f["child"], "xyz": xyz, "rpy": rpy})
         return {
             "mode": "mock",
-            "root": "map",
-            "frames": [
-                {"parent": "map", "child": "odom", "xyz": [0.0, 0.0, 0.0], "rpy": [0, 0, 0]},
-                {
-                    "parent": "odom",
-                    "child": "base_link",
-                    "xyz": [self._pose["x"] - 5.5, self._pose["y"] - 5.5, 0.0],
-                    "rpy": [0, 0, self._pose["theta"]],
-                },
-                {"parent": "base_link", "child": "laser_link", "xyz": [0.1, 0.0, 0.15], "rpy": [0, 0, 0]},
-                {"parent": "base_link", "child": "imu_link", "xyz": [0.0, 0.0, 0.05], "rpy": [0, 0, 0]},
-            ],
+            "root": frames_out[0]["parent"] if frames_out else "map",
+            "frames": frames_out,
             "ok": True,
         }
+
+    def add_tf_frame(
+        self,
+        parent: str,
+        child: str,
+        xyz: list[float] | None = None,
+        rpy: list[float] | None = None,
+    ) -> dict[str, Any]:
+        """Add a TF frame to the mock tree.
+
+        Args:
+            parent: Parent frame name.
+            child: Child frame name.
+            xyz: Translation [x, y, z]; defaults to [0, 0, 0].
+            rpy: Rotation [roll, pitch, yaw]; defaults to [0, 0, 0].
+        """
+        if any(f["child"] == child for f in self._tf_frames):
+            return {"ok": False, "error": f"child frame '{child}' already exists"}
+        self._tf_frames.append({
+            "parent": parent,
+            "child": child,
+            "xyz": xyz if xyz is not None else [0.0, 0.0, 0.0],
+            "rpy": rpy if rpy is not None else [0.0, 0.0, 0.0],
+        })
+        return {"ok": True, "parent": parent, "child": child, "frame_count": len(self._tf_frames)}
+
+    def remove_tf_frame(self, child: str) -> dict[str, Any]:
+        """Remove a TF frame and all its descendants from the mock tree.
+
+        Args:
+            child: Child frame name to remove.
+        """
+        # Collect all descendant frames to remove
+        to_remove = {child}
+        changed = True
+        while changed:
+            changed = False
+            for f in self._tf_frames:
+                if f["parent"] in to_remove and f["child"] not in to_remove:
+                    to_remove.add(f["child"])
+                    changed = True
+        removed = [f for f in self._tf_frames if f["child"] in to_remove]
+        if not removed:
+            return {"ok": False, "error": f"frame '{child}' not found"}
+        self._tf_frames = [f for f in self._tf_frames if f["child"] not in to_remove]
+        return {
+            "ok": True,
+            "removed": [f["child"] for f in removed],
+            "frame_count": len(self._tf_frames),
+        }
+
+    def reset_tf_frames(self) -> dict[str, Any]:
+        """Reset TF frames to the default tree (map → odom → base_link → sensors)."""
+        self._tf_frames = [
+            {"parent": "map", "child": "odom", "xyz": [0.0, 0.0, 0.0], "rpy": [0, 0, 0]},
+            {"parent": "odom", "child": "base_link", "xyz": [0.0, 0.0, 0.0], "rpy": [0, 0, 0]},
+            {"parent": "base_link", "child": "laser_link", "xyz": [0.1, 0.0, 0.15], "rpy": [0, 0, 0]},
+            {"parent": "base_link", "child": "imu_link", "xyz": [0.0, 0.0, 0.05], "rpy": [0, 0, 0]},
+        ]
+        return {"ok": True, "frame_count": len(self._tf_frames), "frames": [f["child"] for f in self._tf_frames]}
+
+    def set_tf_frames(self, frames: list[dict[str, Any]]) -> dict[str, Any]:
+        """Replace all TF frames with the provided list.
+
+        Each frame dict must have: parent, child, xyz (optional), rpy (optional).
+
+        Args:
+            frames: List of frame dicts e.g. [{\"parent\": \"map\", \"child\": \"odom\"}].
+        """
+        normalised: list[dict[str, Any]] = []
+        for f in frames:
+            normalised.append({
+                "parent": str(f["parent"]),
+                "child": str(f["child"]),
+                "xyz": list(f.get("xyz", [0.0, 0.0, 0.0])),
+                "rpy": list(f.get("rpy", [0.0, 0.0, 0.0])),
+            })
+        self._tf_frames = normalised
+        return {"ok": True, "frame_count": len(self._tf_frames)}
 
     def tf_summary(self) -> dict[str, Any]:
         """Summarize the mock TF graph for quick agent inspection."""
