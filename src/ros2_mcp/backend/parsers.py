@@ -70,6 +70,16 @@ def parse_topic_info_verbose(raw: str, topic: str = "") -> dict[str, Any]:
                 current["type"] = tq.group(1)
             if re.match(r"QoS profile:", line_s, flags=re.I):
                 current["qos"] = True
+                current["qos_details"] = {}
+            gi = re.match(r"GID:\s*(\S+)", line_s, flags=re.I)
+            if gi:
+                current["gid"] = gi.group(1)
+            # Parse QoS detail key:value
+            qd = re.match(r"\s*(\S[^:]+):\s*(.+)", line_s)
+            if qd and current.get("qos_details") is not None:
+                key = qd.group(1).strip().lower().replace(' ', '_')
+                val = qd.group(2).strip()
+                current["qos_details"][key] = val
 
     if out["publisher_count"] is None:
         out["publisher_count"] = len(out["publishers"])
