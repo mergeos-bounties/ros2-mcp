@@ -48,3 +48,18 @@ def test_service_allowlist_blocks_live_before_ros2_call(monkeypatch):
     assert blocked["ok"] is False
     assert "ROS2_MCP_SERVICE_ALLOWLIST" in blocked["error"]
     assert blocked["allowlist"] == ["/spawn"]
+
+def test_pub_allowlist_blocks_mock(monkeypatch):
+    monkeypatch.setenv('ROS2_MCP_PUB_ALLOWLIST', '/cmd_vel,/turtle1/cmd_vel')
+    assert pub_allowlist() == ['/cmd_vel', '/turtle1/cmd_vel']
+    assert is_pub_allowed('/cmd_vel') is True
+    assert is_pub_allowed('/secret') is False
+
+    mock = MockBackend()
+    blocked = mock.topic_pub('/secret', 'std_msgs/msg/String', {'data': 'x'})
+    assert blocked['ok'] is False
+    assert 'ROS2_MCP_PUB_ALLOWLIST' in blocked['error']
+    assert blocked['allowlist'] == ['/cmd_vel', '/turtle1/cmd_vel']
+
+    allowed = mock.topic_pub('/cmd_vel', 'geometry_msgs/msg/Twist', {'linear': {'x': 1.0}})
+    assert allowed['ok'] is True
