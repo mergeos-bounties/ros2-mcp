@@ -261,6 +261,458 @@ def serve_cmd(
     run_stdio(verbose=verbose)
 
 
+# ---------------------------------------------------------------------------
+# TF-tree: human-readable TF tree visualization
+# ---------------------------------------------------------------------------
+@app.command("tf-tree")
+def tf_tree_cmd(
+    json_out: bool = typer.Option(False, "--json", help="Output as JSON"),
+    show_transforms: bool = typer.Option(True, "--transforms/--no-transforms", help="Show XYZ + RPY transforms"),
+    max_depth: int = typer.Option(10, "--depth", "-d", help="Maximum tree depth"),
+    root_filter: Optional[str] = typer.Option(None, "--root", "-r", help="Filter to subtree starting at frame"),
+) -> None:
+    """Print the TF tree in a human-readable format with optional JSON output.
+
+    Displays the full transform tree showing parent → child relationships,
+    XYZ positions, and RPY rotations. Supports filtering by root frame
+    and depth limiting for large trees.
+    """
+    b = get_backend()
+    tree = b.tf_tree()
+    if not tree.get("ok"):
+        rprint({"error": "Unable to retrieve TF tree", **tree})
+        return
+
+    frames = tree.get("frames", [])
+    root = tree.get("root", "map")
+
+    # Filter by root if specified
+    if root_filter:
+        # Find all frames reachable from root_filter
+        reachable = {root_filter}
+        changed = True
+        while changed:
+            changed = False
+            for f in frames:
+                if f["parent"] in reachable and f["child"] not in reachable:
+                    reachable.add(f["child"])
+                    changed = True
+        frames = [f for f in frames if f["parent"] in reachable]
+        root = root_filter
+
+    # Build parent->children map
+    children: dict[str, list[dict]] = {}
+    all_frames = {root}
+    for f in frames:
+        p = f["parent"]
+        children.setdefault(p, []).append(f)
+        all_frames.add(p)
+        all_frames.add(f["child"])
+
+    if json_out:
+        result = {
+            "root": root,
+            "frame_count": len(frames),
+            "total_frames": len(all_frames),
+            "tree": _build_tree_dict(root, children, frames, max_depth, 0),
+        }
+        print(json.dumps(result, indent=2))
+        return
+
+    # Rich tree output
+    from rich.tree import Tree as RichTree
+
+    rprint(f"[bold]TF Tree[/bold] (root: [cyan]{root}[/cyan], {len(frames)} edges, {len(all_frames)} frames)")
+    rich_tree = RichTree(f"[bold green]{root}[/bold green]")
+    _build_rich_tree(rich_tree, root, children, frames, max_depth, 0, show_transforms)
+    console.print(rich_tree)
+
+
+def _build_tree_dict(
+    parent: str,
+    children: dict[str, list[dict]],
+    frames: list[dict],
+    max_depth: int,
+    depth: int,
+) -> dict:
+    """Recursively build a dict tree structure."""
+    result: dict[str, Any] = {"name": parent, "children": []}
+    if depth >= max_depth:
+        if parent in children:
+            result["_truncated"] = len(children[parent])
+        return result
+    for f in children.get(parent, []):
+        child_node = _build_tree_dict(f["child"], children, frames, max_depth, depth + 1)
+        child_node["xyz"] = f.get("xyz")
+        child_node["rpy"] = f.get("rpy")
+        result["children"].append(child_node)
+    return result
+
+
+def _build_rich_tree(
+    tree: Any,
+    parent: str,
+    children: dict[str, list[dict]],
+    frames: list[dict],
+    max_depth: int,
+    depth: int,
+    show_transforms: bool,
+) -> None:
+    """Recursively build a Rich Tree."""
+    if depth >= max_depth:
+        remaining = len(children.get(parent, []))
+        if remaining:
+            tree.add(f"[dim]... {remaining} more frame(s) truncated[/dim]")
+        return
+    for f in children.get(parent, []):
+        child_name = f["child"]
+        label = f"[yellow]{child_name}[/yellow]"
+        if show_transforms:
+            xyz = f.get("xyz", [0, 0, 0])
+            rpy = f.get("rpy", [0, 0, 0])
+            if xyz and any(v != 0 for v in xyz):
+                label += f" [dim]xyz=({xyz[0]:.2f}, {xyz[1]:.2f}, {xyz[2]:.2f})[/dim]"
+            if rpy and any(v != 0 for v in rpy):
+                label += f" [dim]rpy=({rpy[0]:.2f}, {rpy[1]:.2f}, {rpy[2]:.2f})[/dim]"
+        branch = tree.add(label)
+        _build_rich_tree(branch, child_name, children, frames, max_depth, depth + 1, show_transforms)
+
+
+# ---------------------------------------------------------------------------
+# TF-graph: DOT-format export for external tools
+# ---------------------------------------------------------------------------
+@app.command("tf-graph")
+def tf_graph_cmd(
+    output: Optional[str] = typer.Option(None, "--output", "-o", help="Write DOT file (stdout if omitted)"),
+    label_edges: bool = typer.Option(True, "--labels/--no-labels", help="Label edges with transform data"),
+) -> None:
+    """Export TF tree as Graphviz DOT format for visualization tools."""
+    b = get_backend()
+    tree = b.tf_tree()
+    if not tree.get("ok"):
+        rprint({"error": "Unable to retrieve TF tree", **tree})
+        return
+
+    frames = tree.get("frames", [])
+    root = tree.get("root", "map")
+
+    lines = ["digraph TF {"]
+    lines.append('  rankdir=TB;')
+    lines.append('  node [shape=box, style=filled, fillcolor=lightyellow];')
+    lines.append(f'  "{root}" [fillcolor=lightgreen];')
+
+    for f in frames:
+        parent = f["parent"]
+        child = f["child"]
+        attrs = []
+        if label_edges:
+            xyz = f.get("xyz", [0, 0, 0])
+            rpy = f.get("rpy", [0, 0, 0])
+            label_parts = []
+            if xyz:
+                label_parts.append(f"xyz=({xyz[0]:.2f},{xyz[1]:.2f},{xyz[2]:.2f})")
+            if rpy:
+                label_parts.append(f"rpy=({rpy[0]:.2f},{rpy[1]:.2f},{rpy[2]:.2f})")
+            if label_parts:
+                sep = "\\n"
+                attrs.append(f'label="{sep.join(label_parts)}"')
+        attr_str = f" [{', '.join(attrs)}]" if attrs else ""
+        lines.append(f'  "{parent}" -> "{child}"{attr_str};')
+
+    lines.append("}")
+
+    dot_content = "\n".join(lines) + "\n"
+
+    if output:
+        with open(output, "w") as f:
+            f.write(dot_content)
+        rprint(f"[green]DOT file written to {output}[/green]")
+    else:
+        print(dot_content)
+
+
+# ---------------------------------------------------------------------------
+# TF-summary: statistics about TF frames
+# ---------------------------------------------------------------------------
+@app.command("tf-summary")
+def tf_summary_cmd(
+    json_out: bool = typer.Option(False, "--json", help="Output as JSON"),
+) -> None:
+    """Display TF tree statistics: frame count, depth, leaf nodes, chain lengths."""
+    b = get_backend()
+    tree = b.tf_tree()
+    if not tree.get("ok"):
+        rprint({"error": "Unable to retrieve TF tree", **tree})
+        return
+
+    frames = tree.get("frames", [])
+    root = tree.get("root", "map")
+
+    # Build graph
+    children_map: dict[str, list[str]] = {}
+    parents_map: dict[str, str] = {}
+    all_nodes = {root}
+    for f in frames:
+        p, c = f["parent"], f["child"]
+        children_map.setdefault(p, []).append(c)
+        parents_map[c] = p
+        all_nodes.add(p)
+        all_nodes.add(c)
+
+    # Leaf nodes
+    leaves = [n for n in all_nodes if n not in children_map or not children_map[n]]
+
+    # Compute depth for each node (BFS from root)
+    depth_map: dict[str, int] = {root: 0}
+    queue = [root]
+    while queue:
+        node = queue.pop(0)
+        for child in children_map.get(node, []):
+            if child not in depth_map:
+                depth_map[child] = depth_map[node] + 1
+                queue.append(child)
+
+    max_tree_depth = max(depth_map.values()) if depth_map else 0
+
+    # Longest chain
+    longest_chain = sorted(depth_map.items(), key=lambda x: -x[1])
+    chain_nodes = []
+    if longest_chain:
+        node = longest_chain[0][0]
+        chain_nodes.append(node)
+        while node in parents_map:
+            node = parents_map[node]
+            chain_nodes.append(node)
+        chain_nodes.reverse()
+
+    # Branching factor
+    non_leaf = [n for n in all_nodes if n in children_map and children_map[n]]
+    branching = sum(len(children_map[n]) for n in non_leaf) / max(1, len(non_leaf))
+
+    # Frame type counts
+    frame_categories = {
+        "map/odom": 0,
+        "base/sensors": 0,
+        "joints/links": 0,
+        "cameras": 0,
+        "other": 0,
+    }
+    for n in all_nodes:
+        nl = n.lower()
+        if "map" in nl or "odom" in nl:
+            frame_categories["map/odom"] += 1
+        elif "base" in nl or "laser" in nl or "imu" in nl or "scan" in nl:
+            frame_categories["base/sensors"] += 1
+        elif "joint" in nl or "link" in nl:
+            frame_categories["joints/links"] += 1
+        elif "camera" in nl:
+            frame_categories["cameras"] += 1
+        else:
+            frame_categories["other"] += 1
+
+    summary = {
+        "ok": True,
+        "root": root,
+        "total_frames": len(all_nodes),
+        "total_edges": len(frames),
+        "leaf_frames": len(leaves),
+        "leaf_names": sorted(leaves),
+        "max_depth": max_tree_depth,
+        "avg_branching_factor": round(branching, 2),
+        "longest_chain": chain_nodes,
+        "longest_chain_length": len(chain_nodes),
+        "frame_categories": frame_categories,
+        "orphan_frames": sorted(all_nodes - {root} - set(parents_map.keys())),
+    }
+
+    if json_out:
+        print(json.dumps(summary, indent=2))
+        return
+
+    rprint(f"[bold]TF Summary[/bold]")
+    rprint(f"  Root: [cyan]{root}[/cyan]")
+    rprint(f"  Total frames: {len(all_nodes)}")
+    rprint(f"  Edges: {len(frames)}")
+    rprint(f"  Max depth: {max_tree_depth}")
+    rprint(f"  Leaf frames: {len(leaves)} ({', '.join(sorted(leaves)[:8])}{'...' if len(leaves) > 8 else ''})")
+    rprint(f"  Avg branching: {branching:.2f}")
+    rprint(f"  Longest chain ({len(chain_nodes)}): {' → '.join(chain_nodes)}")
+
+    table = Table(title="Frame Categories")
+    table.add_column("Category")
+    table.add_column("Count")
+    for cat, cnt in frame_categories.items():
+        table.add_row(cat, str(cnt))
+    console.print(table)
+
+
+# ---------------------------------------------------------------------------
+# TF-watch: periodically poll and display TF tree changes
+# ---------------------------------------------------------------------------
+@app.command("tf-watch")
+def tf_watch_cmd(
+    interval: float = typer.Option(1.0, "--interval", "-i", help="Poll interval in seconds"),
+    count: int = typer.Option(0, "--count", "-n", help="Number of polls (0 = indefinite)"),
+    changes_only: bool = typer.Option(False, "--changes", "-c", help="Only show when tree changes"),
+) -> None:
+    """Watch TF tree for changes by polling at a given interval.
+
+    Useful for monitoring dynamic TF graphs during simulation or
+    robot operation. Shows frame count deltas and new/disappeared frames.
+    """
+    import time as _time
+
+    b = get_backend()
+    last_frames: set[str] = set()
+    last_count = 0
+    poll_num = 0
+
+    rprint("[bold]TF Watch[/bold] — polling every {:.1f}s".format(interval))
+    rprint("Press Ctrl+C to stop.\n")
+
+    try:
+        while count == 0 or poll_num < count:
+            poll_num += 1
+            tree = b.tf_tree()
+            if not tree.get("ok"):
+                rprint(f"[red]Poll {poll_num}: error — {tree}[/red]")
+                _time.sleep(interval)
+                continue
+
+            frames_list = tree.get("frames", [])
+            current_frames: set[str] = {tree.get("root", "map")}
+            for f in frames_list:
+                current_frames.add(f["parent"])
+                current_frames.add(f["child"])
+            current_count = len(frames_list)
+
+            new_frames = current_frames - last_frames
+            lost_frames = last_frames - current_frames
+            delta = current_count - last_count
+
+            if changes_only and not new_frames and not lost_frames:
+                if poll_num == 1 or poll_num % 10 == 0:
+                    rprint(f"[dim]Poll {poll_num}: no changes ({current_count} edges, {len(current_frames)} frames)[/dim]")
+                _time.sleep(interval)
+                continue
+
+            delta_str = f"[green]+{delta}[/green]" if delta > 0 else (f"[red]{delta}[/red]" if delta < 0 else "0")
+            rprint(f"[bold]Poll {poll_num}[/bold]: {current_count} edges, {len(current_frames)} frames (Δ{delta_str})")
+
+            if new_frames:
+                rprint(f"  [green]+ Added: {', '.join(sorted(new_frames))}[/green]")
+            if lost_frames:
+                rprint(f"  [red]- Removed: {', '.join(sorted(lost_frames))}[/red]")
+
+            last_frames = current_frames
+            last_count = current_count
+            _time.sleep(interval)
+    except KeyboardInterrupt:
+        rprint("\n[yellow]Watch stopped after {} polls.[/yellow]".format(poll_num))
+
+
+# ---------------------------------------------------------------------------
+# TF-frames: list all known frames with parent and transform data
+# ---------------------------------------------------------------------------
+@app.command("tf-frames")
+def tf_frames_cmd(
+    json_out: bool = typer.Option(False, "--json", help="Output as JSON"),
+    filter_text: Optional[str] = typer.Option(None, "--filter", "-f", help="Filter frames by name substring"),
+    sort_by: str = typer.Option("name", "--sort", "-s", help="Sort by: name, depth, parent"),
+) -> None:
+    """List all TF frames with their parent-child relationships and transforms."""
+    b = get_backend()
+    tree = b.tf_tree()
+    if not tree.get("ok"):
+        rprint({"error": "Unable to retrieve TF tree", **tree})
+        return
+
+    frames = tree.get("frames", [])
+    root = tree.get("root", "map")
+
+    # Compute depth for each frame
+    depth_map: dict[str, int] = {root: 0}
+    changed = True
+    while changed:
+        changed = False
+        for f in frames:
+            p, c = f["parent"], f["child"]
+            if p in depth_map and c not in depth_map:
+                depth_map[c] = depth_map[p] + 1
+                changed = True
+
+    # Build frame entries
+    entries = []
+    seen = {root}
+    entries.append({
+        "name": root,
+        "depth": 0,
+        "parent": None,
+        "xyz": None,
+        "rpy": None,
+        "is_root": True,
+        "is_leaf": not any(f["parent"] == root for f in frames),
+    })
+    for f in frames:
+        child = f["child"]
+        if child not in seen:
+            seen.add(child)
+            is_leaf = not any(f2["parent"] == child for f2 in frames)
+            entries.append({
+                "name": child,
+                "depth": depth_map.get(child, -1),
+                "parent": f["parent"],
+                "xyz": f.get("xyz"),
+                "rpy": f.get("rpy"),
+                "is_root": False,
+                "is_leaf": is_leaf,
+            })
+
+    # Filter
+    if filter_text:
+        entries = [e for e in entries if filter_text.lower() in e["name"].lower()]
+
+    # Sort
+    if sort_by == "depth":
+        entries.sort(key=lambda e: (e["depth"], e["name"]))
+    elif sort_by == "parent":
+        entries.sort(key=lambda e: (e.get("parent") or "", e["name"]))
+    else:
+        entries.sort(key=lambda e: e["name"])
+
+    if json_out:
+        result = {
+            "ok": True,
+            "root": root,
+            "total_frames": len(entries),
+            "frames": entries,
+        }
+        print(json.dumps(result, indent=2))
+        return
+
+    table = Table(title=f"TF Frames (root: {root})")
+    table.add_column("Frame", style="cyan")
+    table.add_column("Depth", justify="right")
+    table.add_column("Parent", style="green")
+    table.add_column("Type", justify="center")
+    table.add_column("XYZ", style="dim")
+    table.add_column("RPY", style="dim")
+
+    for e in entries:
+        frame_type = "🏠" if e["is_root"] else ("🍃" if e["is_leaf"] else "🔗")
+        xyz_str = f"({e['xyz'][0]:.2f},{e['xyz'][1]:.2f},{e['xyz'][2]:.2f})" if e["xyz"] else "-"
+        rpy_str = f"({e['rpy'][0]:.2f},{e['rpy'][1]:.2f},{e['rpy'][2]:.2f})" if e["rpy"] else "-"
+        table.add_row(
+            e["name"],
+            str(e["depth"]),
+            e.get("parent") or "-",
+            frame_type,
+            xyz_str,
+            rpy_str,
+        )
+    console.print(table)
+
+
 def main() -> None:
     app()
 

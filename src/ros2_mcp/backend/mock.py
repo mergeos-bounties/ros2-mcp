@@ -439,23 +439,70 @@ class MockBackend:
         }
 
     def tf_tree(self) -> dict[str, Any]:
-        """Static TF tree for mock robot (map → odom → base_link → sensors)."""
+        """Extended TF tree for mock robot with multiple sensor frames and fleet support.
+
+        Returns a rich transform tree including:
+        - map → odom → base_footprint → base_link → chassis_link
+        - Multiple sensors (lidar, camera, imu, GPS)
+        - Wheels and joints for a differential drive robot
+        - Fleet profile adds per-robot namespaced frames
+        """
+        # Detect if fleet profile is active
+        if getattr(self, "_profile", None) == "fleet":
+            return self._tf_tree_fleet()
+
         return {
             "mode": "mock",
             "root": "map",
             "frames": [
+                # World to odom
                 {"parent": "map", "child": "odom", "xyz": [0.0, 0.0, 0.0], "rpy": [0, 0, 0]},
+                # Odom to base
                 {
                     "parent": "odom",
-                    "child": "base_link",
+                    "child": "base_footprint",
                     "xyz": [self._pose["x"] - 5.5, self._pose["y"] - 5.5, 0.0],
                     "rpy": [0, 0, self._pose["theta"]],
                 },
-                {"parent": "base_link", "child": "laser_link", "xyz": [0.1, 0.0, 0.15], "rpy": [0, 0, 0]},
-                {"parent": "base_link", "child": "imu_link", "xyz": [0.0, 0.0, 0.05], "rpy": [0, 0, 0]},
+                # Base footprint to base_link (ground projection)
+                {"parent": "base_footprint", "child": "base_link", "xyz": [0.0, 0.0, 0.1], "rpy": [0, 0, 0]},
+                # Base link to chassis
+                {"parent": "base_link", "child": "chassis_link", "xyz": [0.0, 0.0, 0.15], "rpy": [0, 0, 0]},
+                # Chassis to sensors
+                {"parent": "chassis_link", "child": "laser_link", "xyz": [0.15, 0.0, 0.05], "rpy": [0, 0, 0]},
+                {"parent": "chassis_link", "child": "imu_link", "xyz": [0.0, 0.0, 0.05], "rpy": [0, 0, 0]},
+                {"parent": "chassis_link", "child": "camera_link", "xyz": [0.2, 0.0, 0.1], "rpy": [0, 0.1, 0]},
+                {"parent": "camera_link", "child": "camera_optical", "xyz": [0.0, 0.0, 0.05], "rpy": [-1.57, 0, -1.57]},
+                {"parent": "chassis_link", "child": "gps_link", "xyz": [0.0, 0.0, 0.2], "rpy": [0, 0, 0]},
+                # Wheels
+                {"parent": "base_link", "child": "left_wheel_link", "xyz": [0.0, 0.15, -0.05], "rpy": [0, 0, 0]},
+                {"parent": "base_link", "child": "right_wheel_link", "xyz": [0.0, -0.15, -0.05], "rpy": [0, 0, 0]},
+                {"parent": "base_link", "child": "caster_wheel_link", "xyz": [-0.15, 0.0, -0.05], "rpy": [0, 0, 0]},
+                # Additional world frames
+                {"parent": "map", "child": "world", "xyz": [0, 0, 0], "rpy": [0, 0, 0]},
+                {"parent": "world", "child": "landmark_1", "xyz": [5.0, 3.0, 0.0], "rpy": [0, 0, 0]},
+                {"parent": "world", "child": "landmark_2", "xyz": [-2.0, 4.0, 0.0], "rpy": [0, 0, 0]},
+                # Tool frames
+                {"parent": "chassis_link", "child": "tool0", "xyz": [0.3, 0.0, 0.1], "rpy": [0, 1.57, 0]},
             ],
             "ok": True,
         }
+
+    def _tf_tree_fleet(self) -> dict[str, Any]:
+        """Build a fleet TF tree with namespaced robot frames."""
+        frames = []
+        for i in range(3):
+            r = f"robot{i}"
+            prefix = f"/{r}"
+            frames.extend([
+                {"parent": "map", "child": f"{r}_odom", "xyz": [float(i * 3), float(i * 2), 0.0], "rpy": [0, 0, 0]},
+                {"parent": f"{r}_odom", "child": f"{r}_base_link", "xyz": [0.0, 0.0, 0.1], "rpy": [0, 0, 0]},
+                {"parent": f"{r}_base_link", "child": f"{r}_laser_link", "xyz": [0.1, 0.0, 0.1], "rpy": [0, 0, 0]},
+                {"parent": f"{r}_base_link", "child": f"{r}_camera_link", "xyz": [0.15, 0.0, 0.15], "rpy": [0, 0, 0]},
+                {"parent": f"{r}_base_link", "child": f"{r}_left_wheel", "xyz": [0.0, 0.15, -0.05], "rpy": [0, 0, 0]},
+                {"parent": f"{r}_base_link", "child": f"{r}_right_wheel", "xyz": [0.0, -0.15, -0.05], "rpy": [0, 0, 0]},
+            ])
+        return {"mode": "mock", "root": "map", "frames": frames, "ok": True, "fleet": True, "robot_count": 3}
 
     def tf_summary(self) -> dict[str, Any]:
         """Summarize the mock TF graph for quick agent inspection."""

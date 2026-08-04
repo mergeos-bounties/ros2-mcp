@@ -13,12 +13,14 @@ def test_mock_tf_summary_reports_graph_shape() -> None:
     summary = MockBackend().tf_summary()
 
     assert summary["ok"] is True
-    assert summary["frame_count"] == 5
-    assert summary["transform_count"] == 4
+    assert summary["frame_count"] == 17  # extended mock: 17 frames
+    assert summary["transform_count"] == 16  # 16 edges
     assert summary["roots"] == ["map"]
-    assert summary["leaf_frames"] == ["imu_link", "laser_link"]
-    assert summary["max_depth"] == 3
+    assert len(summary["leaf_frames"]) >= 8
+    assert summary["max_depth"] == 6
     assert "base_link" in summary["frames"]
+    assert "camera_optical" in summary["frames"]
+    assert "left_wheel_link" in summary["frames"]
 
 
 def test_tf_summary_mcp_tool_returns_json() -> None:
@@ -28,7 +30,7 @@ def test_tf_summary_mcp_tool_returns_json() -> None:
     summary = json.loads(ros2_tf_summary())
 
     assert summary["mode"] == "mock"
-    assert summary["frame_count"] == 5
+    assert summary["frame_count"] == 17
 
 
 def test_tf_summary_cli_dispatch() -> None:
