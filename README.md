@@ -327,3 +327,16 @@ See [MCP_HOST_CONFIG.md](docs/MCP_HOST_CONFIG.md) for Claude/Cursor setup.
 
 - [Cursor MCP Config](docs/CURSOR_MCP_CONFIG.md) — Copy-paste configuration for Cursor IDE with mock/live modes
 - [Live vs Mock Safety Matrix](docs/LIVE_VS_MOCK_SAFETY_MATRIX.md) — Safety considerations for live vs mock modes
+
+
+## 🚀 Enhanced by Bounty Hunter
+
+### Quick Start
+```bash
+git clone https://github.com/mergeos-bounties/ros2-mcp.git
+cd ros2-mcp
+# Follow instructions above
+```
+
+### CI Status
+Automated testing and linting configured via GitHub Actions.
