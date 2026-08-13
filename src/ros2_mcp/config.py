@@ -25,7 +25,7 @@ def domain_id() -> str:
     return os.environ.get("ROS2_MCP_DOMAIN_ID") or os.environ.get("ROS_DOMAIN_ID") or "0"
 
 
-def pub_allowlist() -> list[str] | None:
+() -> list[str] | None:
     """Optional live-mode publish allowlist.
 
     Env ``ROS2_MCP_PUB_ALLOWLIST=/cmd_vel,/turtle1/cmd_vel`` (comma-separated).
