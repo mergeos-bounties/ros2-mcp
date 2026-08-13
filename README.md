@@ -321,6 +321,13 @@ MIT
 
 See [MCP_HOST_CONFIG.md](docs/MCP_HOST_CONFIG.md) for Claude/Cursor setup.
 
+### Environment variables
+
+Every setting is an environment variable — see the complete reference in
+[ENVIRONMENT_VARIABLES.md](docs/ENVIRONMENT_VARIABLES.md) for the full list,
+including `ROS2_MCP_MODE`, `ROS2_MCP_ROS2_BIN`, `ROS2_MCP_DOMAIN_ID`,
+`ROS2_MCP_PUB_ALLOWLIST` and `ROS2_MCP_SERVICE_ALLOWLIST`.
+
 ---
 
 ## IDE Configuration
