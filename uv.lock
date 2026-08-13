@@ -635,7 +635,7 @@ wheels = [
 
 [[package]]
 name = "ros2-mcp"
-version = "0.1.63"
+version = "0.1.65"
 source = { editable = "." }
 dependencies = [
     { name = "mcp" },
