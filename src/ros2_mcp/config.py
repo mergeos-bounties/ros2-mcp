@@ -26,14 +26,37 @@ def domain_id() -> str:
 
 
 def pub_allowlist() -> list[str] | None:
-    """Optional live-mode publish allowlist.
+    """Optional publish allowlist.
 
-    Env ``ROS2_MCP_PUB_ALLOWLIST=/cmd_vel,/turtle1/cmd_vel`` (comma-separated).
-    Empty / unset → all topics allowed.
+    Env ``ROS2_MCP_PUB_ALLOWLIST`` can be:
+    - A comma-separated list of allowed topics (e.g., "/cmd_vel,/turtle1/cmd_vel").
+    - A path to a file containing one allowed topic per line.
+    
+    If unset, will also look for a "ros2_mcp_pub_allowlist.txt" file in the current working directory.
+    Empty / unset / file not found → all topics allowed.
     """
     raw = (os.environ.get("ROS2_MCP_PUB_ALLOWLIST") or "").strip()
     if not raw:
+        # Fallback to default safety file if it exists
+        default_file = "ros2_mcp_pub_allowlist.txt"
+        if os.path.exists(default_file):
+            try:
+                with open(default_file, "r", encoding="utf-8") as f:
+                    lines = f.read().splitlines()
+                    return [p.strip() for p in lines if p.strip() and not p.strip().startswith("#")]
+            except Exception:
+                pass
         return None
+    
+    # If raw is a file path and exists, read from it
+    if os.path.exists(raw):
+        try:
+            with open(raw, "r", encoding="utf-8") as f:
+                lines = f.read().splitlines()
+                return [p.strip() for p in lines if p.strip() and not p.strip().startswith("#")]
+        except Exception:
+            pass
+
     return [p.strip() for p in raw.split(",") if p.strip()]
 
 
