@@ -8,7 +8,9 @@ import subprocess
 from typing import Any
 
 from ros2_mcp.config import (
+    action_allowlist,
     domain_id,
+    is_action_allowed,
     is_pub_allowed,
     is_service_allowed,
     pub_allowlist,
@@ -84,10 +86,7 @@ class LiveBackend:
 
     def topic_echo(self, topic: str, count: int = 1) -> list[dict[str, Any]]:
         n = max(1, min(count, 10))
-        code, out, err = self._run(
-            ["topic", "echo", topic, "--once"] if n == 1 else ["topic", "echo", topic, "--once"],
-            timeout=12.0,
-        )
+        code, out, err = self._run(["topic", "echo", topic, "--once"], timeout=12.0)
         # ros2 topic echo --once only once; for n>1 call repeatedly
         msgs: list[dict[str, Any]] = []
         if n == 1:
@@ -245,7 +244,7 @@ class LiveBackend:
         }
 
     def tf_tree(self) -> dict[str, Any]:
-        code, out, err = self._run(["run", "tf2_tools", "view_frames"], timeout=5.0)
+        code, _out, err = self._run(["run", "tf2_tools", "view_frames"], timeout=5.0)
         # Prefer topic echo of /tf once as structured-ish dump
         c2, o2, e2 = self._run(["topic", "echo", "/tf", "--once"], timeout=8.0)
         return {
@@ -284,23 +283,15 @@ class LiveBackend:
         return parsed
 
     def list_actions(self) -> list[dict[str, Any]]:
+        from ros2_mcp.backend.parsers import parse_action_list
+
         code, out, err = self._run(["action", "list", "-t"])
         if code != 0:
             code2, out2, err2 = self._run(["action", "list"])
             if code2 != 0:
                 return [{"error": err or err2 or out or "ros2 action list failed"}]
-            return [{"name": ln.strip(), "type": ""} for ln in out2.splitlines() if ln.strip()]
-        items: list[dict[str, Any]] = []
-        for line in out.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            if "[" in line and line.endswith("]"):
-                name, typ = line.rsplit("[", 1)
-                items.append({"name": name.strip(), "type": typ[:-1].strip()})
-            else:
-                items.append({"name": line, "type": ""})
-        return items
+            return parse_action_list(out2)
+        return parse_action_list(out)
 
     def action_send_goal(
         self,
@@ -308,6 +299,12 @@ class LiveBackend:
         action_type: str,
         goal: dict[str, Any],
     ) -> dict[str, Any]:
+        if not is_action_allowed(action):
+            return {
+                "ok": False,
+                "error": f"action {action} not in ROS2_MCP_ACTION_ALLOWLIST",
+                "allowlist": action_allowlist(),
+            }
         payload = json.dumps(goal)
         code, out, err = self._run(
             ["action", "send_goal", action, action_type, payload],

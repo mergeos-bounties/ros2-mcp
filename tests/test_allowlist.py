@@ -1,6 +1,13 @@
-from ros2_mcp.config import is_pub_allowed, is_service_allowed, pub_allowlist, service_allowlist
 from ros2_mcp.backend.live import LiveBackend
 from ros2_mcp.backend.mock import MockBackend
+from ros2_mcp.config import (
+    action_allowlist,
+    is_action_allowed,
+    is_pub_allowed,
+    is_service_allowed,
+    pub_allowlist,
+    service_allowlist,
+)
 
 
 def test_allowlist_none_allows_all(monkeypatch):
@@ -48,3 +55,16 @@ def test_service_allowlist_blocks_live_before_ros2_call(monkeypatch):
     assert blocked["ok"] is False
     assert "ROS2_MCP_SERVICE_ALLOWLIST" in blocked["error"]
     assert blocked["allowlist"] == ["/spawn"]
+
+
+def test_action_allowlist_blocks_live_before_ros2_call(monkeypatch):
+    monkeypatch.setenv("ROS2_MCP_ACTION_ALLOWLIST", "/navigate_to_pose")
+    assert action_allowlist() == ["/navigate_to_pose"]
+    assert is_action_allowed("navigate_to_pose") is True
+    assert is_action_allowed("/dock") is False
+
+    live = LiveBackend()
+    blocked = live.action_send_goal("/dock", "example_interfaces/action/Dock", {})
+    assert blocked["ok"] is False
+    assert "ROS2_MCP_ACTION_ALLOWLIST" in blocked["error"]
+    assert blocked["allowlist"] == ["/navigate_to_pose"]
