@@ -2,9 +2,11 @@ import json
 
 from ros2_mcp.config import set_mode
 from ros2_mcp.server import (
-    ros2_doctor,
+    ros2_action_send_goal,
     ros2_bag_info,
+    ros2_doctor,
     ros2_graph_summary,
+    ros2_list_actions,
     ros2_list_nodes,
     ros2_list_params,
     ros2_list_topics,
@@ -52,3 +54,14 @@ def test_tools_mock_flow():
     assert bag["ok"] is True
     assert bag["mode"] == "mock"
     assert any(t["name"] == "/scan" for t in bag["topics"])
+    actions = json.loads(ros2_list_actions())
+    assert any(a["name"] == "/navigate_to_pose" for a in actions)
+    goal = json.loads(
+        ros2_action_send_goal(
+            "/navigate_to_pose",
+            "nav2_msgs/action/NavigateToPose",
+            json.dumps({"x": 3.0, "y": 4.0}),
+        )
+    )
+    assert goal["ok"] is True
+    assert goal["status"] == "SUCCEEDED"

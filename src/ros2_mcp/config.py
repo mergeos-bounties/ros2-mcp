@@ -49,6 +49,18 @@ def service_allowlist() -> list[str] | None:
     return [p.strip() for p in raw.split(",") if p.strip()]
 
 
+def action_allowlist() -> list[str] | None:
+    """Optional action-goal allowlist for live mode.
+
+    Env ``ROS2_MCP_ACTION_ALLOWLIST=/navigate_to_pose,/dock`` (comma-separated).
+    Empty / unset -> all actions allowed.
+    """
+    raw = (os.environ.get("ROS2_MCP_ACTION_ALLOWLIST") or "").strip()
+    if not raw:
+        return None
+    return [p.strip() for p in raw.split(",") if p.strip()]
+
+
 def _matches_name_allowlist(name: str, allow: list[str]) -> bool:
     candidate = name.strip()
     allowed = {item.strip() for item in allow if item.strip()}
@@ -74,3 +86,10 @@ def is_service_allowed(service: str) -> bool:
     if allow is None:
         return True
     return _matches_name_allowlist(service, allow)
+
+
+def is_action_allowed(action: str) -> bool:
+    allow = action_allowlist()
+    if allow is None:
+        return True
+    return _matches_name_allowlist(action, allow)
